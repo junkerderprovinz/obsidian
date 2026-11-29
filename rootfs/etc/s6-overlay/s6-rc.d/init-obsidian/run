@@ -78,6 +78,14 @@ setup_vault() {
     local plugins="${vault}/.obsidian/plugins"
     mkdir -p "${plugins}"
 
+    # Obsidian's default sends a deleted note to the system trash, which GLib
+    # refuses for a vault mounted from another filesystem than /config, so the
+    # delete fails without a word. The vault's own .trash folder works on any
+    # mount and stays reachable from inside Obsidian.
+    local app="${vault}/.obsidian/app.json"
+    [[ -s "${app}" ]] || echo '{}' > "${app}"
+    edit "${app}" 'if (.trashOption // "system") == "system" then .trashOption = "local" else . end'
+
     for id in obsidian-livesync obsidian-local-rest-api; do
         if [[ -f "${plugins}/${id}/manifest.json" ]]; then
             install_plugin "${vault}" "${id}"

@@ -129,7 +129,8 @@ jobs:
           [ -z "$missing" ] || { echo "$missing"; echo "❌ Obsidian is missing libraries"; exit 1; }
           echo "== boot gate =="
           name=obsidian-smoke
-          docker run -d --name "$name" -p 3000:3000 -p 3001:3001 "$img"
+          # The vault sits on its own volume, as it does when a share is mapped.
+          docker run -d --name "$name" -p 3000:3000 -p 3001:3001 -v obsidian-smoke-vault:/config/vault "$img"
           up() {
             # Selkies serves HTTPS on 3001 (self-signed) and HTTP on 3000; any HTTP
             # status (even 401) means the WebUI server is up. 000 = not listening.
@@ -146,7 +147,10 @@ jobs:
           while [ "$SECONDS" -lt "$deadline" ]; do
             if up; then
               echo "✅ WebUI responded after ${SECONDS}s"
+              trash=$(docker exec "$name" jq -r '.trashOption // "system"' /config/vault/.obsidian/app.json)
               docker rm -f "$name" >/dev/null
+              [ "$trash" = local ] || { echo "❌ a mounted vault deletes into the system trash ($trash), which fails"; exit 1; }
+              echo "✅ Obsidian deletes into the vault's .trash"
               exit 0
             fi
             if [ -z "$(docker ps -q --filter "name=$name")" ]; then
