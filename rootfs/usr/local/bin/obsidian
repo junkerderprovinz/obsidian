@@ -1,0 +1,4 @@
+#!/bin/sh
+# Electron's sandbox needs user namespaces a container does not get, and the
+# desktop is a Wayland session.
+exec /opt/obsidian/obsidian --no-sandbox --ozone-platform=wayland "$@" >/dev/null 2>&1

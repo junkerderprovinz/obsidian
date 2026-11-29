@@ -1,0 +1,72 @@
+name: Lint
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hadolint:
+    name: Hadolint (Dockerfile)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: Dockerfile
+          # DL3008 (pin apt versions): the base image moves with Ubuntu, so
+          #         versions are not pinned.
+          ignore: DL3008
+          failure-threshold: warning
+
+  shellcheck:
+    name: ShellCheck (shell scripts)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Run shellcheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+          # All shell scripts shipped in the image: *.sh, the extensionless
+          # s6-rc.d service scripts (run), the labwc autostart and the
+          # launcher in /usr/local/bin. Shebangs are honoured (no forced
+          # --shell); the with-contenv scripts carry a "shellcheck shell=bash"
+          # directive.
+          SCRIPTS=$(find rootfs -type f \( -name '*.sh' -o -name 'run' -o -name 'autostart' -o -path 'rootfs/usr/local/bin/*' \))
+
+          if [ -z "${SCRIPTS}" ]; then
+            echo "ERROR: no shell scripts found, the find pattern is broken." >&2
+            exit 1
+          fi
+
+          echo "Checking the following scripts:"
+          echo "${SCRIPTS}"
+          echo "---"
+
+          # -S warning: fail on warnings and up
+          # -x:         follow sourced files
+          # -e SC1091:  allow sourcing files not present at lint time
+          # shellcheck disable=SC2086
+          shellcheck -S warning -x -e SC1091 ${SCRIPTS}
+
+          echo "All scripts passed shellcheck."
+
+  xml-validate:
+    name: XML Validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Validate XML files
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxml2-utils
+          for f in $(find . -name '*.xml' -not -path './.git/*'); do
+            echo "Checking $f"
+            xmllint --noout "$f"
+          done

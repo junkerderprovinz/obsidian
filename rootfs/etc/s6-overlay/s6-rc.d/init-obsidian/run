@@ -1,0 +1,140 @@
+#!/usr/bin/with-contenv bash
+# shellcheck shell=bash
+# Seeds the labwc session and Obsidian's settings, gives a new appdata folder a
+# vault, and installs and configures the bundled plugins in each vault.
+set -euo pipefail
+
+log() { echo "[init-obsidian] $*"; }
+edit() { local file=$1; shift; jq "$@" "${file}" > "${file}.tmp" && mv -f "${file}.tmp" "${file}"; }
+
+# init-selkies-config copies the autostart only on first run, and an appdata
+# folder from linuxserver/obsidian brings its own, so it is copied again on
+# every start to carry an image update's launch command. It stays owned by
+# root, as the base leaves it under RESTART_APP, so the session user cannot
+# swap the program the watchdog keeps alive.
+mkdir -p /config/.config/labwc
+cp -f /defaults/autostart /config/.config/labwc/autostart
+chown root:root /config/.config/labwc/autostart
+chmod 0755 /config/.config/labwc/autostart
+
+settings=/config/.config/obsidian
+global="${settings}/obsidian.json"
+bundled=/usr/share/obsidian/plugins
+mkdir -p "${settings}"
+[[ -s "${global}" ]] || echo '{}' > "${global}"
+
+# The image carries Obsidian's version, so the in-app updater stays off. An
+# update it downloaded before goes too, since Obsidian starts a newer asar from
+# this folder in place of its own.
+edit "${global}" '.updateDisabled = true'
+rm -f "${settings}"/obsidian-[0-9]*.asar "${settings}"/obsidian-[0-9]*.asar.gz
+
+# A new appdata folder gets one vault, registered as open, so Obsidian starts
+# in it instead of on the vault picker.
+fresh=""
+if [[ "$(jq '.vaults // {} | length' "${global}")" -eq 0 ]]; then
+    mkdir -p /config/vault/.obsidian
+    edit "${global}" --arg id "$(openssl rand -hex 8)" --argjson ts "$(date +%s)000" \
+        '.vaults[$id] = {path: "/config/vault", ts: $ts, open: true}'
+    fresh=/config/vault
+    log "created the vault /config/vault"
+fi
+
+version_of() { jq -r '.version // empty' "$1/manifest.json" 2>/dev/null || true; }
+
+# An installed plugin is only ever replaced by a newer one, so a vault never
+# moves backwards when it already runs a later version than the image.
+install_plugin() {
+    local vault=$1 id=$2 have want
+    local dest="${vault}/.obsidian/plugins/${id}"
+    want=$(version_of "${bundled}/${id}")
+    have=$(version_of "${dest}")
+    if [[ -n "${have}" && "$(printf '%s\n%s\n' "${have}" "${want}" | sort -V | tail -n 1)" == "${have}" ]]; then
+        return 0
+    fi
+    mkdir -p "${dest}"
+    cp -f "${bundled}/${id}/main.js" "${bundled}/${id}/manifest.json" "${bundled}/${id}/styles.css" "${dest}/"
+    log "${id} ${want} installed in ${vault}${have:+ (was ${have})}"
+}
+
+enable_plugin() {
+    local list="$1/.obsidian/community-plugins.json"
+    [[ -s "${list}" ]] || echo '[]' > "${list}"
+    edit "${list}" --arg id "$2" 'if any(.[]; . == $id) then . else . + [$id] end'
+}
+
+# The API listens on every interface of the container, both servers on, so
+# the ports the template publishes answer. The plugin adds its key and
+# certificate on first load.
+rest_api_defaults() {
+    local data="$1/.obsidian/plugins/obsidian-local-rest-api/data.json"
+    [[ -s "${data}" ]] && return 0
+    jq -n '{port: 27124, insecurePort: 27123, enableSecureServer: true,
+            enableInsecureServer: true, bindingHost: "0.0.0.0"}' > "${data}"
+}
+
+setup_vault() {
+    local vault=$1
+    local plugins="${vault}/.obsidian/plugins"
+    mkdir -p "${plugins}"
+
+    for id in obsidian-livesync obsidian-local-rest-api; do
+        if [[ -f "${plugins}/${id}/manifest.json" ]]; then
+            install_plugin "${vault}" "${id}"
+        fi
+    done
+
+    # A vault this init created gets both plugins. The REST API is on; LiveSync
+    # waits, switched off, until the template names a CouchDB.
+    if [[ "${vault}" == "${fresh}" ]]; then
+        install_plugin "${vault}" obsidian-local-rest-api
+        rest_api_defaults "${vault}"
+        enable_plugin "${vault}" obsidian-local-rest-api
+        install_plugin "${vault}" obsidian-livesync
+    fi
+
+    # LiveSync is set up once, in a vault that has no settings of its own yet,
+    # so a vault that already syncs keeps its configuration untouched. Per-file
+    # customization sync is what LiveSync's config doctor asks for on a new
+    # setup, so setting it here spares the first start that dialog.
+    if [[ -n "${LIVESYNC_COUCHDB_URL:-}" && ! -f "${plugins}/obsidian-livesync/data.json" ]]; then
+        install_plugin "${vault}" obsidian-livesync
+        jq -n \
+            --arg uri "${LIVESYNC_COUCHDB_URL}" \
+            --arg db "${LIVESYNC_COUCHDB_DATABASE:-obsidian}" \
+            --arg user "${LIVESYNC_COUCHDB_USER:-}" \
+            --arg password "${LIVESYNC_COUCHDB_PASSWORD:-}" \
+            --arg passphrase "${LIVESYNC_PASSPHRASE:-}" \
+            '{remoteType: "", couchDB_URI: $uri, couchDB_DBNAME: $db,
+              couchDB_USER: $user, couchDB_PASSWORD: $password,
+              encrypt: ($passphrase != ""), passphrase: $passphrase,
+              liveSync: true, syncOnStart: true, usePluginSyncV2: true,
+              isConfigured: true}' \
+            > "${plugins}/obsidian-livesync/data.json"
+        enable_plugin "${vault}" obsidian-livesync
+        log "LiveSync set up in ${vault} for ${LIVESYNC_COUCHDB_URL%/}/${LIVESYNC_COUCHDB_DATABASE:-obsidian}"
+    fi
+
+    # The key from the template wins; without it the vault keeps its own.
+    if [[ -n "${REST_API_KEY:-}" ]]; then
+        install_plugin "${vault}" obsidian-local-rest-api
+        rest_api_defaults "${vault}"
+        edit "${plugins}/obsidian-local-rest-api/data.json" --arg key "${REST_API_KEY}" '.apiKey = $key'
+        enable_plugin "${vault}" obsidian-local-rest-api
+    fi
+
+    chown -R abc:abc "${vault}/.obsidian"
+}
+
+while IFS= read -r vault; do
+    if [[ -d "${vault}" ]]; then
+        setup_vault "${vault}"
+    else
+        log "skipping ${vault}, the folder is missing"
+    fi
+done < <(jq -r '.vaults // {} | .[].path' "${global}")
+
+chown abc:abc "${settings}" "${global}"
+[[ -z "${fresh}" ]] || chown abc:abc "${fresh}"
+
+log "session ready"

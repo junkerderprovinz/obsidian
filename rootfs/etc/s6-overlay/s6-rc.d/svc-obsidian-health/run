@@ -1,0 +1,42 @@
+#!/usr/bin/with-contenv bash
+# shellcheck shell=bash
+# Restarts Obsidian, not the container, when obsidian-health fails twice in a
+# row. Ending the process is enough: the base's svc-watchdog starts it again.
+#
+# A new Obsidian process clears what obsidian-health remembers, so after any
+# start, ours or the user's, the API is only held to account once it has
+# answered again. A vault whose API never comes up is left alone instead of
+# being restarted forever.
+
+seen=/run/obsidian-api-seen
+fails=0
+last=""
+
+while true; do
+    sleep 30
+    pid=$(pgrep -o -u abc -f /opt/obsidian/obsidian || true)
+    if [[ -z "${pid}" ]]; then
+        continue
+    fi
+    if [[ "${pid}" != "${last}" ]]; then
+        rm -f "${seen}"
+        last="${pid}"
+        fails=0
+        continue
+    fi
+
+    if /usr/local/bin/obsidian-health; then
+        fails=0
+        continue
+    fi
+    fails=$((fails + 1))
+    echo "[obsidian-health] Obsidian did not answer (${fails} in a row)"
+    if (( fails >= 2 )); then
+        echo "[obsidian-health] restarting Obsidian"
+        pkill -TERM -u abc -f /opt/obsidian/obsidian || true
+        sleep 10
+        pkill -KILL -u abc -f /opt/obsidian/obsidian || true
+        rm -f "${seen}"
+        fails=0
+    fi
+done

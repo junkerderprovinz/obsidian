@@ -1,0 +1,16 @@
+name: Component update
+
+on:
+  workflow_run:
+    workflows: ["Build & Push", "Lint", "Style"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  issue:
+    permissions:
+      issues: write
+      pull-requests: read
+    uses: junkerderprovinz/junkerderprovinz/.github/workflows/component-update.yml@f5937a675c3b6a983563f2c59ae05493a2efb8d5 # main

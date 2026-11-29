@@ -1,0 +1,377 @@
+name: Build & Push
+
+# Builds the Obsidian-on-Selkies image and pushes it to
+#   * GitHub Container Registry  (ghcr.io/junkerderprovinz/obsidian)
+#   * Docker Hub                 (docker.io/<DOCKERHUB_USERNAME>/obsidian),
+#     once the DOCKERHUB_USERNAME variable and the DOCKERHUB_TOKEN secret are
+#     both set; until then the build stays GHCR-only.
+#
+# One native build job per platform (amd64 on ubuntu-latest, arm64 on
+# ubuntu-24.04-arm, free for public repos), since Obsidian ships a separate
+# tarball for each. Each job boots its image as a smoke gate, pushes by digest,
+# and the merge job assembles the multi-arch manifest under the final tags for
+# both registries.
+#
+# Triggers:
+#   * push to main           → edge, main, sha-<short>
+#   * tag v*.*.*             → <version>, <major>, <major.minor>, and latest
+#                              when that tag is the newest release
+#   * weekly cron (Sun 04 UTC) and manual workflow_dispatch
+#                            → rebuild the newest release without the layer
+#                              cache, which picks up Selkies base updates
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*.*.*' ]
+  # A pull request builds and smoke-tests the image but pushes nothing.
+  pull_request:
+    branches: [ main ]
+  schedule:
+    - cron: '0 4 * * 0'
+  workflow_dispatch:
+
+env:
+  IMAGE_NAME: obsidian
+
+jobs:
+  # Rebuilds refresh the newest release, which is what people run, not the
+  # tip of main.
+  release:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.newest.outputs.tag }}
+      sha: ${{ steps.newest.outputs.sha }}
+    steps:
+      - name: Find the newest release
+        id: newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          echo "rebuilding $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: release
+    if: ${{ !failure() && !cancelled() }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+      security-events: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.release.outputs.tag }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Login to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata (labels)
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}
+          # A rebuild of the newest release describes that release, not main.
+          labels: |
+            ${{ needs.release.outputs.tag != '' && format('org.opencontainers.image.version={0}', needs.release.outputs.tag) || '' }}
+            ${{ needs.release.outputs.tag != '' && format('org.opencontainers.image.revision={0}', needs.release.outputs.sha) || '' }}
+
+      # Build natively for this arch and load it locally for the smoke gate.
+      - name: Build ${{ matrix.arch }} image for smoke test
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: ${{ matrix.platform }}
+          push: false
+          load: true
+          tags: obsidian:smoke-${{ matrix.arch }}
+          cache-from: type=gha,scope=build-${{ matrix.arch }}
+          no-cache: ${{ needs.release.outputs.tag != '' }}
+
+      # Boot the image and require the Selkies WebUI to respond before anything
+      # is pushed. Electron loads its libraries only when it starts, so ldd
+      # first checks that the base still provides every one of them; a library
+      # that went missing in a base bump would otherwise pass the boot gate and
+      # leave an empty desktop.
+      - name: Smoke test (${{ matrix.arch }} must boot and serve the WebUI)
+        run: |
+          set -euo pipefail
+          img=obsidian:smoke-${{ matrix.arch }}
+          echo "== Electron libraries =="
+          missing=$(docker run --rm --entrypoint sh "$img" -c 'ldd /opt/obsidian/obsidian | grep "not found" || true')
+          [ -z "$missing" ] || { echo "$missing"; echo "❌ Obsidian is missing libraries"; exit 1; }
+          echo "== boot gate =="
+          name=obsidian-smoke
+          docker run -d --name "$name" -p 3000:3000 -p 3001:3001 "$img"
+          up() {
+            # Selkies serves HTTPS on 3001 (self-signed) and HTTP on 3000; any HTTP
+            # status (even 401) means the WebUI server is up. 000 = not listening.
+            local c
+            c=$(curl -k -o /dev/null -s -w '%{http_code}' --max-time 5 https://localhost:3001/ || true)
+            { [ -n "$c" ] && [ "$c" != "000" ]; } && return 0
+            c=$(curl -o /dev/null -s -w '%{http_code}' --max-time 5 http://localhost:3000/ || true)
+            { [ -n "$c" ] && [ "$c" != "000" ]; } && return 0
+            return 1
+          }
+          # A wall-clock deadline, because each probe can spend up to ~10s in
+          # curl timeouts and an iteration counter would overshoot.
+          deadline=$((SECONDS + 150))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            if up; then
+              echo "✅ WebUI responded after ${SECONDS}s"
+              docker rm -f "$name" >/dev/null
+              exit 0
+            fi
+            if [ -z "$(docker ps -q --filter "name=$name")" ]; then
+              echo "❌ container exited early, logs:"; docker logs "$name" || true
+              docker rm -f "$name" >/dev/null; exit 1
+            fi
+            sleep 1
+          done
+          echo "❌ WebUI did not respond within 150s, logs:"
+          docker logs "$name" || true
+          docker rm -f "$name" >/dev/null
+          exit 1
+
+      # Report-only CVE scan of the smoke image: a HIGH/CRITICAL finding does
+      # not block the build, the results land in the repo's Security tab for
+      # triage. ignore-unfixed hides CVEs with no upstream fix yet.
+      - name: Scan image for CVEs (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: obsidian:smoke-${{ matrix.arch }}
+          format: sarif
+          output: trivy-results-${{ matrix.arch }}.sarif
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+
+      - name: Upload Trivy results to the Security tab
+        if: ${{ github.event_name != 'pull_request' }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        # A code-scanning outage on GitHub must not stop the image.
+        continue-on-error: true
+        with:
+          sarif_file: trivy-results-${{ matrix.arch }}.sarif
+          category: trivy-${{ matrix.arch }}
+
+      # Push this arch by digest; the merge job assembles the multi-arch
+      # manifest under the final tags.
+      - name: Push ${{ matrix.arch }} by digest
+        if: github.event_name != 'pull_request'
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: ${{ matrix.platform }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=build-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=build-${{ matrix.arch }}
+          no-cache: ${{ needs.release.outputs.tag != '' }}
+
+      - name: Export digest
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p /tmp/digests
+          digest="${{ steps.push.outputs.digest }}"
+          touch "/tmp/digests/${digest#sha256:}"
+
+      - name: Upload digest
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: digests-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    needs: [ release, build ]
+    if: ${{ !failure() && !cancelled() && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: /tmp/digests
+          pattern: digests-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Login to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Docker Hub mirror, active once DOCKERHUB_USERNAME (variable) and
+      # DOCKERHUB_TOKEN (secret) are both set. Until then this step is skipped
+      # and the manifest stays GHCR-only.
+      - name: Login to Docker Hub
+        if: ${{ vars.DOCKERHUB_USERNAME != '' }}
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # Is the tag being built the newest release in this repo?
+      #
+      # `latest` moves only for a tag build, and only for the highest version
+      # tag (see the tag list below). Both halves are needed and they guard
+      # different accidents: gating on the tag keeps an unreleased merge to main
+      # away from everyone who pulls `latest`, and gating on "newest" keeps a
+      # re-cut of an older version from dragging `latest` backwards onto it.
+      #
+      # This job assembles manifests from digests and never checks the repo out,
+      # so the tags are read straight from the remote. `sort -V` orders versions
+      # rather than strings, so v1.10.0 beats v1.9.0 instead of losing to it.
+      - name: Is this the newest release tag?
+        id: newest
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          newest=$(git ls-remote --tags --refs \
+            "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" 'v*.*.*' \
+            | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          echo "this tag: ${GITHUB_REF_NAME}"
+          echo "newest:   ${newest}"
+          if [ "$newest" = "${GITHUB_REF_NAME}" ]; then
+            echo "is_newest=true" >> "$GITHUB_OUTPUT"
+            echo "-> this build moves :latest"
+          else
+            echo "is_newest=false" >> "$GITHUB_OUTPUT"
+            echo "-> this build leaves :latest where it is"
+          fi
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+        with:
+          images: |
+            ghcr.io/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}
+            name=docker.io/${{ vars.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }},enable=${{ vars.DOCKERHUB_USERNAME != '' }}
+          # The action adds latest to every semver tag unless the flavor turns that off.
+          flavor: |
+            latest=false
+          # `latest` is set only by a tag build of the newest release (see the
+          # step above) and by a rebuild of it. {{is_default_branch}} would not
+          # do: it is true for every push to main, and metadata-action counts a
+          # tag cut from the default branch as the default branch too.
+          #
+          # The tip of main goes to `edge`: built, smoke-tested and pullable,
+          # but nobody gets it without asking for it. `edge` names the branch
+          # instead of using {{is_default_branch}} for the same reason, since
+          # `edge` on a release build would make the name meaningless, and it
+          # stays off a rebuild of the newest release.
+          #
+          # {{major}} and {{major}}.{{minor}} follow whichever tag built last,
+          # so re-cutting an old version drags `2` back with it. That is right
+          # for a normal forward release and rare enough otherwise to fix by
+          # hand: re-run the newest tag's build and check that latest, 2 and
+          # 2.<minor> resolve to the same digest.
+          tags: |
+            type=ref,event=branch,enable=${{ needs.release.outputs.tag == '' }}
+            type=ref,event=pr
+            type=semver,pattern={{version}},value=${{ needs.release.outputs.tag }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.release.outputs.tag }}
+            type=semver,pattern={{major}},value=${{ needs.release.outputs.tag }}
+            type=raw,value=edge,enable=${{ github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && needs.release.outputs.tag == '' }}
+            type=raw,value=latest,enable=${{ (github.ref_type == 'tag' && steps.newest.outputs.is_newest == 'true') || needs.release.outputs.tag != '' }}
+            type=sha,format=short,enable=${{ needs.release.outputs.tag == '' }}
+
+      # Assemble the multi-arch manifest for every tag in both registries from
+      # the per-arch digests on GHCR; imagetools copies the platform images to
+      # Docker Hub where needed.
+      - name: Create multi-arch manifests
+        working-directory: /tmp/digests
+        # The tags are read from DOCKER_METADATA_OUTPUT_TAGS instead of being
+        # interpolated into the script with ${{ }}, to keep them out of the
+        # shell source.
+        run: |
+          set -euo pipefail
+          src="ghcr.io/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}"
+          sources=""
+          for d in *; do sources="$sources ${src}@sha256:${d}"; done
+          echo "sources:${sources}"
+          tagargs=""
+          while IFS= read -r tag; do
+            [ -n "$tag" ] && tagargs="$tagargs -t $tag"
+          done <<< "$DOCKER_METADATA_OUTPUT_TAGS"
+          echo "tags:${tagargs}"
+          # Cross-registry copy (GHCR -> Docker Hub) can hit a transient HTTP/2
+          # PROTOCOL_ERROR on large layers; retry a few times before failing.
+          n=0
+          until docker buildx imagetools create ${tagargs} ${sources}; do
+            n=$((n + 1))
+            if [ "$n" -ge 4 ]; then echo "imagetools create failed after $n attempts"; exit 1; fi
+            echo "imagetools create failed (attempt $n); retrying in $((n * 15))s..."
+            sleep $((n * 15))
+          done
+
+      - name: Inspect
+        run: |
+          docker buildx imagetools inspect ghcr.io/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.version }}
+
+      # Mirror the README to the Docker Hub repo's full description, with
+      # relative image and link paths completed to absolute ones so they render
+      # there. Skipped while DOCKERHUB_TOKEN is unset, so a missing credential
+      # never fails the build.
+      - name: Checkout (README for Docker Hub sync)
+        if: ${{ vars.DOCKERHUB_USERNAME != '' && github.event_name != 'pull_request' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Docker Hub description sync ready?
+        id: dhdesc
+        if: ${{ vars.DOCKERHUB_USERNAME != '' && github.event_name != 'pull_request' }}
+        env:
+          PW: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -n "$PW" ]; then echo "go=true" >> "$GITHUB_OUTPUT"; else echo "DOCKERHUB_TOKEN not set, skipping Docker Hub description sync"; echo "go=false" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Sync README to Docker Hub
+        if: ${{ steps.dhdesc.outputs.go == 'true' }}
+        uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: ${{ vars.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}
+          short-description: "Obsidian for Unraid, in your browser via Selkies: your vault on your own server, no VNC client."
+          enable-url-completion: true

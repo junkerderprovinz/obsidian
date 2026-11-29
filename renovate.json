@@ -1,0 +1,19 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "local>junkerderprovinz/junkerderprovinz//renovate/base",
+    "local>junkerderprovinz/junkerderprovinz//renovate/components"
+  ],
+  "packageRules": [
+    {
+      "description": "The compose file is for people to copy, so it follows the app's own latest tag instead of a digest that goes stale every build",
+      "matchManagers": [
+        "docker-compose"
+      ],
+      "matchPackageNames": [
+        "junkerderprovinz/obsidian"
+      ],
+      "enabled": false
+    }
+  ]
+}
