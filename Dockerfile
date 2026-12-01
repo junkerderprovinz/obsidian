@@ -72,6 +72,9 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # and C library headers would otherwise make up a good part of what a CVE scan
 # reports for this image.
 #
+# GitHub's release downloads sometimes answer 618, which curl retries only
+# with --retry-all-errors.
+#
 # The upgrade takes the fixes Ubuntu and Docker have published since
 # LinuxServer built the base. Its edits to package config files such as
 # sudoers are kept, and xvfb is held because the base replaces its Xvfb with
@@ -91,9 +94,9 @@ RUN set -eux; \
         libasound2t64 libgbm1 jq \
         fontconfig fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji fonts-dejavu-core; \
     mkdir -p /opt/obsidian; \
-    curl -fsSL --retry 3 \
-        "https://github.com/obsidianmd/obsidian-releases/releases/download/v${OBSIDIAN_VERSION}/obsidian-${OBSIDIAN_VERSION}${suffix}.tar.gz" \
-        | tar -xz -C /opt/obsidian --strip-components=1; \
+    curl -fsSL --retry 3 --retry-all-errors --retry-delay 10 -o /tmp/obsidian.tar.gz \
+        "https://github.com/obsidianmd/obsidian-releases/releases/download/v${OBSIDIAN_VERSION}/obsidian-${OBSIDIAN_VERSION}${suffix}.tar.gz"; \
+    tar -xzf /tmp/obsidian.tar.gz -C /opt/obsidian --strip-components=1; \
     test -x /opt/obsidian/obsidian; \
     fc-cache -f >/dev/null 2>&1 || true; \
     apt-get purge -y --autoremove g++ gcc make binutils libc6-dev linux-libc-dev libxkbcommon-dev; \
@@ -107,7 +110,7 @@ RUN set -eux; \
         dir="/usr/share/obsidian/plugins/$1"; \
         mkdir -p "$dir"; \
         for f in main.js manifest.json styles.css; do \
-            curl -fsSL --retry 3 -o "$dir/$f" "https://github.com/$2/releases/download/$3/$f"; \
+            curl -fsSL --retry 3 --retry-all-errors --retry-delay 10 -o "$dir/$f" "https://github.com/$2/releases/download/$3/$f"; \
         done; \
         [ "$(jq -r .version "$dir/manifest.json")" = "$3" ]; \
     }; \
