@@ -71,6 +71,11 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # The base carries a compiler toolchain that nothing here runs. Its kernel
 # and C library headers would otherwise make up a good part of what a CVE scan
 # reports for this image.
+#
+# The upgrade takes the fixes Ubuntu and Docker have published since
+# LinuxServer built the base. Its edits to package config files such as
+# sudoers are kept, and xvfb is held because the base replaces its Xvfb with
+# a patched build that an upgraded package would overwrite.
 RUN set -eux; \
     case "${TARGETARCH:-amd64}" in \
         amd64) suffix="" ;; \
@@ -78,6 +83,9 @@ RUN set -eux; \
         *) echo "unsupported architecture ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
     apt-get update; \
+    apt-mark hold xvfb; \
+    DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
+        -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         libgtk-3-0t64 libnss3 libnotify4 libsecret-1-0 libxss1 libxtst6 \
         libasound2t64 libgbm1 jq \
