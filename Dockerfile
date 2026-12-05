@@ -26,12 +26,12 @@ FROM ghcr.io/linuxserver/baseimage-selkies:${BASE_TAG}
 # renovate: datasource=github-releases depName=obsidianmd/obsidian-releases
 ARG OBSIDIAN_VERSION=1.15.1
 # renovate: datasource=github-releases depName=vrtmrz/obsidian-livesync
-ARG LIVESYNC_VERSION=1.0.53
+ARG LIVESYNC_VERSION=1.0.54
 # renovate: datasource=github-releases depName=coddingtonbear/obsidian-local-rest-api
 ARG REST_API_VERSION=5.6.0
 # ParleyPort tags its Obsidian plugin without the v its app releases carry.
 # renovate: datasource=github-releases depName=junkerderprovinz/parleyport extractVersion=^(?<version>\d+\.\d+\.\d+)$
-ARG PARLEYPORT_VERSION=1.4.4
+ARG PARLEYPORT_VERSION=1.4.6
 ARG TARGETARCH
 
 LABEL maintainer="junkerderprovinz"
