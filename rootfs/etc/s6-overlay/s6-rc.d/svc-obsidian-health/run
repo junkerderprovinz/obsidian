@@ -1,7 +1,8 @@
 #!/usr/bin/with-contenv bash
 # shellcheck shell=bash
 # Restarts Obsidian, not the container, when obsidian-health fails twice in a
-# row. Ending the process is enough: the base's svc-watchdog starts it again.
+# row. Ending the process is enough: the window manager runs the autostart
+# again once Obsidian has exited.
 #
 # A new Obsidian process clears what obsidian-health remembers, so after any
 # start, ours or the user's, the API is only held to account once it has

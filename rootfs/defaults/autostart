@@ -1,16 +1,10 @@
 #!/bin/sh
-# labwc runs this with /bin/sh (dash) whatever the shebang says, and dash
-# silently skips bashisms such as [[ ]] and arrays.
+# The Selkies window manager runs this with /bin/sh (dash) whatever the shebang
+# says, and dash silently skips bashisms such as [[ ]] and arrays.
 #
-# The launch below must not be an `exec`. labwc keeps running when this script
-# ends, so the base image's svc-watchdog, enabled by RESTART_APP in the
-# Dockerfile, restarts Obsidian by watching for
-#
-#     pgrep -o -u abc -f "sh $HOME/.config/labwc/autostart"
-#
-# and `exec` replaces this process, so that pattern stops matching and a closed
-# Obsidian stays closed on an empty desktop.
+# With RESTART_APP set in the Dockerfile, the window manager runs this file
+# again once everything started here has exited.
 
 echo "[obsidian-autostart] launching Obsidian" >&2
 
-/usr/local/bin/obsidian
+exec /usr/local/bin/obsidian

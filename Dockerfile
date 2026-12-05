@@ -17,7 +17,7 @@
 # License:     AGPL-3.0-only (this wrapper); Obsidian has its own license
 #
 # renovate: datasource=docker depName=ghcr.io/linuxserver/baseimage-selkies
-ARG BASE_TAG=ubunturesolute@sha256:d4ae325a438128738bfb058ef4f8e9b08ff11233e450944c40c6de23d317b7c7
+ARG BASE_TAG=ubunturesolute@sha256:0875db2b19baa803ea53826a3d30ea34787b410ba21e8734a0de4467b697aa1f
 FROM ghcr.io/linuxserver/baseimage-selkies:${BASE_TAG}
 
 # Obsidian and both plugins move only with an image update: the in-app updater
@@ -40,27 +40,30 @@ LABEL org.opencontainers.image.vendor="junkerderprovinz"
 # TITLE feeds the PWA manifest; SELKIES_UI_TITLE is the visible tab/sidebar
 # title of the Selkies web client. Selkies will not start with basic auth on and
 # no password, so SELKIES_ENABLE_BASIC_AUTH=false keeps the no-login default;
-# the base's nginx still enforces HTTP basic auth once a real
-# CUSTOM_USER/PASSWORD is set.
+# Selkies still asks for HTTP basic auth once a real CUSTOM_USER/PASSWORD is
+# set.
 #
-# Obsidian runs on the base's Wayland session (labwc), as it does in
-# linuxserver/obsidian, and draws its own title bar, so NO_DECOR drops the one
-# labwc would add. NO_GAMEPAD keeps the joystick interposer out of Electron,
-# and the sidebar's app launcher has nothing to launch next to Obsidian.
+# Obsidian runs under the Selkies window manager in Wayland mode, as it does in
+# linuxserver/obsidian, and draws its own title bar, so the window manager adds
+# none. NO_GAMEPAD keeps the joystick interposer out of Electron, and the
+# sidebar's app launcher has nothing to launch next to Obsidian.
 #
-# RESTART_APP=true turns on the base image's svc-watchdog, which runs the labwc
-# autostart again when Obsidian disappears; otherwise closing it leaves an
-# empty desktop until the container restarts. svc-obsidian-health relies on
-# the same watchdog. It matches the autostart command line, which is why
-# rootfs/defaults/autostart does not `exec` the launch.
+# RESTART_APP=true has the window manager run the autostart again once
+# Obsidian has exited; otherwise closing it leaves an empty screen until the
+# container restarts. svc-obsidian-health relies on the same restart. The image
+# runs a single app, so SELKIES_SESSION_SWITCH takes the switch to the Selkies
+# desktop shell out of the window menus. SELKIES_APP_LOGS keeps the autostart's
+# error output in the container log, where the base would discard it.
 ENV TITLE="Obsidian" \
     SELKIES_UI_TITLE="Obsidian" \
     SELKIES_ENABLE_BASIC_AUTH="false" \
     SELKIES_UI_SIDEBAR_SHOW_APPS="false" \
     PIXELFLUX_WAYLAND="true" \
-    NO_DECOR="true" \
+    SELKIES_WM_DECORATIONS="false" \
     NO_GAMEPAD="true" \
-    RESTART_APP="true"
+    RESTART_APP="true" \
+    SELKIES_SESSION_SWITCH="false" \
+    SELKIES_APP_LOGS="true"
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
@@ -77,8 +80,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 #
 # The upgrade takes the fixes Ubuntu and Docker have published since
 # LinuxServer built the base. Its edits to package config files such as
-# sudoers are kept, and xvfb is held because the base replaces its Xvfb with
-# a patched build that an upgraded package would overwrite.
+# sudoers are kept.
 RUN set -eux; \
     case "${TARGETARCH:-amd64}" in \
         amd64) suffix="" ;; \
@@ -86,7 +88,6 @@ RUN set -eux; \
         *) echo "unsupported architecture ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
     apt-get update; \
-    apt-mark hold xvfb; \
     DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
         -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -116,14 +117,6 @@ RUN set -eux; \
     }; \
     fetch obsidian-livesync vrtmrz/obsidian-livesync "${LIVESYNC_VERSION}"; \
     fetch obsidian-local-rest-api coddingtonbear/obsidian-local-rest-api "${REST_API_VERSION}"
-
-# The base serves the web client without a cache header, so browsers keep the
-# page for days and show a black "connecting" screen while the container is
-# stopped. no-cache makes every load ask the container first.
-RUN set -eux; \
-    conf=/defaults/default.conf; \
-    grep -q 'location SUBFOLDER {' "$conf"; \
-    sed -i 's|^\( *\)location SUBFOLDER {|&\n\1  add_header Cache-Control "no-cache" always;|' "$conf"
 
 COPY rootfs/ /
 

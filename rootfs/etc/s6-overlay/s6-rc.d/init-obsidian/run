@@ -1,6 +1,6 @@
 #!/usr/bin/with-contenv bash
 # shellcheck shell=bash
-# Seeds the labwc session and Obsidian's settings, gives a new appdata folder a
+# Seeds the session and Obsidian's settings, gives a new appdata folder a
 # vault, and installs and configures the bundled plugins in each vault.
 set -euo pipefail
 
@@ -9,9 +9,10 @@ edit() { local file=$1; shift; jq "$@" "${file}" > "${file}.tmp" && mv -f "${fil
 
 # init-selkies-config copies the autostart only on first run, and an appdata
 # folder from linuxserver/obsidian brings its own, so it is copied again on
-# every start to carry an image update's launch command. It stays owned by
-# root, as the base leaves it under RESTART_APP, so the session user cannot
-# swap the program the watchdog keeps alive.
+# every start to carry an image update's launch command. The window manager
+# looks for it in the labwc folder first. It stays owned by root, as the base
+# leaves it under RESTART_APP, so the session user cannot swap the program the
+# window manager keeps restarting.
 mkdir -p /config/.config/labwc
 cp -f /defaults/autostart /config/.config/labwc/autostart
 chown root:root /config/.config/labwc/autostart
