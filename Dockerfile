@@ -11,6 +11,7 @@
 # Added on top of Obsidian:
 #   * Self-hosted LiveSync, set up from the template on the first start
 #   * Local REST API with its MCP endpoint, API key from the template
+#   * ParleyPort, which syncs the vault between devices once it joins a group
 #   * A health check on that API that restarts Obsidian when it stops answering
 #
 # Repository:  https://github.com/junkerderprovinz/obsidian
@@ -20,7 +21,7 @@
 ARG BASE_TAG=ubunturesolute@sha256:0875db2b19baa803ea53826a3d30ea34787b410ba21e8734a0de4467b697aa1f
 FROM ghcr.io/linuxserver/baseimage-selkies:${BASE_TAG}
 
-# Obsidian and both plugins move only with an image update: the in-app updater
+# Obsidian and the plugins move only with an image update: the in-app updater
 # is switched off and init-obsidian replaces a plugin only with a newer one.
 # renovate: datasource=github-releases depName=obsidianmd/obsidian-releases
 ARG OBSIDIAN_VERSION=1.15.1
@@ -28,11 +29,14 @@ ARG OBSIDIAN_VERSION=1.15.1
 ARG LIVESYNC_VERSION=1.0.53
 # renovate: datasource=github-releases depName=coddingtonbear/obsidian-local-rest-api
 ARG REST_API_VERSION=5.6.0
+# ParleyPort tags its Obsidian plugin without the v its app releases carry.
+# renovate: datasource=github-releases depName=junkerderprovinz/parleyport extractVersion=^(?<version>\d+\.\d+\.\d+)$
+ARG PARLEYPORT_VERSION=1.4.4
 ARG TARGETARCH
 
 LABEL maintainer="junkerderprovinz"
 LABEL org.opencontainers.image.title="obsidian"
-LABEL org.opencontainers.image.description="Obsidian for Unraid with a Selkies web desktop, Self-hosted LiveSync and the Local REST API with MCP"
+LABEL org.opencontainers.image.description="Obsidian for Unraid with a Selkies web desktop, Self-hosted LiveSync, ParleyPort and the Local REST API with MCP"
 LABEL org.opencontainers.image.source="https://github.com/junkerderprovinz/obsidian"
 LABEL org.opencontainers.image.licenses="AGPL-3.0-only"
 LABEL org.opencontainers.image.vendor="junkerderprovinz"
@@ -116,7 +120,8 @@ RUN set -eux; \
         [ "$(jq -r .version "$dir/manifest.json")" = "$3" ]; \
     }; \
     fetch obsidian-livesync vrtmrz/obsidian-livesync "${LIVESYNC_VERSION}"; \
-    fetch obsidian-local-rest-api coddingtonbear/obsidian-local-rest-api "${REST_API_VERSION}"
+    fetch obsidian-local-rest-api coddingtonbear/obsidian-local-rest-api "${REST_API_VERSION}"; \
+    fetch parleyport junkerderprovinz/parleyport "${PARLEYPORT_VERSION}"
 
 COPY rootfs/ /
 

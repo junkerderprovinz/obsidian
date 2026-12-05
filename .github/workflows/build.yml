@@ -148,9 +148,12 @@ jobs:
             if up; then
               echo "✅ WebUI responded after ${SECONDS}s"
               trash=$(docker exec "$name" jq -r '.trashOption // "system"' /config/vault/.obsidian/app.json)
+              parleyport=$(docker exec "$name" jq -r 'index("parleyport") != null' /config/vault/.obsidian/community-plugins.json)
               docker rm -f "$name" >/dev/null
               [ "$trash" = local ] || { echo "❌ a mounted vault deletes into the system trash ($trash), which fails"; exit 1; }
               echo "✅ Obsidian deletes into the vault's .trash"
+              [ "$parleyport" = true ] || { echo "❌ a new vault comes without ParleyPort switched on"; exit 1; }
+              echo "✅ ParleyPort is on in a new vault"
               exit 0
             fi
             if [ -z "$(docker ps -q --filter "name=$name")" ]; then

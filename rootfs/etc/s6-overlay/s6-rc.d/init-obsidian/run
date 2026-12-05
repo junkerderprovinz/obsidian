@@ -87,18 +87,21 @@ setup_vault() {
     [[ -s "${app}" ]] || echo '{}' > "${app}"
     edit "${app}" 'if (.trashOption // "system") == "system" then .trashOption = "local" else . end'
 
-    for id in obsidian-livesync obsidian-local-rest-api; do
+    for id in obsidian-livesync obsidian-local-rest-api parleyport; do
         if [[ -f "${plugins}/${id}/manifest.json" ]]; then
             install_plugin "${vault}" "${id}"
         fi
     done
 
-    # A vault this init created gets both plugins. The REST API is on; LiveSync
+    # A vault this init created gets all three plugins. The REST API is on, and
+    # so is ParleyPort, which connects nowhere until it joins a group. LiveSync
     # waits, switched off, until the template names a CouchDB.
     if [[ "${vault}" == "${fresh}" ]]; then
         install_plugin "${vault}" obsidian-local-rest-api
         rest_api_defaults "${vault}"
         enable_plugin "${vault}" obsidian-local-rest-api
+        install_plugin "${vault}" parleyport
+        enable_plugin "${vault}" parleyport
         install_plugin "${vault}" obsidian-livesync
     fi
 

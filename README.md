@@ -18,7 +18,7 @@
 
 <p align="center">
 <b>Obsidian, in your browser.</b> Your vault on your own server, open from any device. No VNC client, no local install.<br>
-The full Obsidian desktop app runs inside one container and streams to your browser over <a href="https://github.com/selkies-project/selkies">Selkies</a> (H.264 video). Self-hosted LiveSync and the Local REST API with MCP come with it, ready to switch on from the template.
+The full Obsidian desktop app runs inside one container and streams to your browser over <a href="https://github.com/selkies-project/selkies">Selkies</a> (H.264 video). ParleyPort and the Local REST API with MCP come with it switched on, and Self-hosted LiveSync is ready to switch on from the template.
 </p>
 
 <br>
@@ -84,9 +84,10 @@ If it has earned a place on your server or computer, toss a coin to your knight:
 
 - **The real app.** This is the Obsidian desktop app itself, unmodified from Obsidian's own GitHub release, for amd64 and arm64. Community plugins, themes and the graph view work as they do on a desktop.
 - **Self-hosted LiveSync on board.** Fill in your CouchDB in the template and the first start sets LiveSync up in your vault, end-to-end encrypted if you give it a passphrase. Leave the fields empty and LiveSync stays off.
+- **ParleyPort on board.** A new vault has [ParleyPort](https://github.com/junkerderprovinz/parleyport) switched on. Join a group with the twelve words from another device and the vault syncs with your other devices, end-to-end encrypted, with no account and no server to run. Until then it connects nowhere.
 - **The Local REST API with MCP on board.** It answers on ports 27123 (HTTP) and 27124 (HTTPS), so scripts and AI tools that speak MCP can read and write your notes at `http://<server>:27123/mcp/`. The API key can come from the template.
 - **Back on its own.** A health check asks the REST API every 30 seconds. If it stops answering twice in a row, the container restarts Obsidian, not itself, and Unraid shows the container as unhealthy until it is back. Close Obsidian by accident and it starts again within a few seconds as well.
-- **Versions you choose.** Obsidian and both plugins update with the image, never behind your back. The in-app updater is off, and a plugin is only ever replaced by a newer version.
+- **Versions you choose.** Obsidian and its plugins update with the image, never behind your back. The in-app updater is off, and a plugin is only ever replaced by a newer version.
 - **Just Obsidian.** It opens maximized in the browser tab, with no panels, menus or launchers around it.
 - **Nothing lost on updates.** Settings live in `/config`, your vault in `/config/vault` or wherever you map it.
 
@@ -106,7 +107,7 @@ docker run -d --name obsidian -p 3001:3001 -p 27123:27123 -p 27124:27124 \
 
 Then open `https://<server>:3001` and accept the self-signed certificate once. On the first start Obsidian opens a new vault at `/config/vault`. To keep it on a share instead, map that share to `/config/vault` before the first start.
 
-Obsidian asks once whether you trust the vault's plugins. Click **Trust author and enable plugins**, otherwise the REST API and LiveSync stay off.
+Obsidian asks once whether you trust the vault's plugins. Click **Trust author and enable plugins**, otherwise the REST API, ParleyPort and LiveSync stay off.
 
 > [!NOTE]
 > The WebUI has no login by default, for use on a trusted LAN. Set `CUSTOM_USER` and `PASSWORD` to turn on the built-in login, and never expose the WebUI or the REST API ports to the internet without a VPN or an authenticating reverse proxy in front.
@@ -176,7 +177,9 @@ The container writes these into the vault's LiveSync settings once, when the vau
 
 **[Local REST API with MCP](https://github.com/coddingtonbear/obsidian-local-rest-api)** is on in a new vault, listening on both ports. It makes up its own API key on the first start, which you find in its settings tab. To set the key yourself, put it in `REST_API_KEY`; the container writes it into the vault on every start, so the template is the one place to change it. MCP clients connect to `http://<server>:27123/mcp/` with the key as a bearer token.
 
-Both plugins come with the image at a fixed version. The container installs them, and replaces an installed copy only when the image brings a newer version, so a plugin you updated yourself is never pushed back.
+**[ParleyPort](https://github.com/junkerderprovinz/parleyport)** is on in a new vault and waits for a group. In its settings tab you start a group, or join one with the twelve words another device shows. The vault then syncs end-to-end encrypted through a relay, with no account and no CouchDB. A vault that already runs ParleyPort keeps its group and settings.
+
+All three plugins come with the image at a fixed version. The container installs them, and replaces an installed copy only when the image brings a newer version, so a plugin you updated yourself is never pushed back.
 
 <br>
 
