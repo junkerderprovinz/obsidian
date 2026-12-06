@@ -31,7 +31,7 @@ ARG LIVESYNC_VERSION=1.0.54
 ARG REST_API_VERSION=5.6.0
 # ParleyPort tags its Obsidian plugin without the v its app releases carry.
 # renovate: datasource=github-releases depName=junkerderprovinz/parleyport extractVersion=^(?<version>\d+\.\d+\.\d+)$
-ARG PARLEYPORT_VERSION=1.4.7
+ARG PARLEYPORT_VERSION=1.4.9
 ARG TARGETARCH
 
 LABEL maintainer="junkerderprovinz"
