@@ -18,7 +18,7 @@
 # License:     AGPL-3.0-only (this wrapper); Obsidian has its own license
 #
 # renovate: datasource=docker depName=ghcr.io/linuxserver/baseimage-selkies
-ARG BASE_TAG=ubunturesolute@sha256:0875db2b19baa803ea53826a3d30ea34787b410ba21e8734a0de4467b697aa1f
+ARG BASE_TAG=ubunturesolute@sha256:55a97fdb00719e138039ccf77d7798cf7484666fc368c00d673869ee4f3109a0
 FROM ghcr.io/linuxserver/baseimage-selkies:${BASE_TAG}
 
 # Obsidian and the plugins move only with an image update: the in-app updater
