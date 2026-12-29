@@ -28,5 +28,5 @@ jobs:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
           repository: ${{ vars.DOCKERHUB_USERNAME }}/obsidian
-          short-description: "Obsidian for Unraid, in your browser via Selkies: your vault on your own server, no VNC client."
+          short-description: "Obsidian in your browser via Selkies: your vault on your own server, no VNC client."
           enable-url-completion: true

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.29@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 #
-# Obsidian for Unraid on LinuxServer.io's baseimage-selkies: the Obsidian
+# Obsidian on LinuxServer.io's baseimage-selkies: the Obsidian
 # desktop app streamed to the browser as H.264 video.
 #
 # Obsidian comes unmodified from its official GitHub release and brings its own
@@ -36,7 +36,7 @@ ARG TARGETARCH
 
 LABEL maintainer="junkerderprovinz"
 LABEL org.opencontainers.image.title="obsidian"
-LABEL org.opencontainers.image.description="Obsidian for Unraid with a Selkies web desktop, Self-hosted LiveSync, ParleyPort and the Local REST API with MCP"
+LABEL org.opencontainers.image.description="Obsidian on a Selkies web desktop, with Self-hosted LiveSync, ParleyPort and the Local REST API with MCP"
 LABEL org.opencontainers.image.source="https://github.com/junkerderprovinz/obsidian"
 LABEL org.opencontainers.image.licenses="AGPL-3.0-only"
 LABEL org.opencontainers.image.vendor="junkerderprovinz"
