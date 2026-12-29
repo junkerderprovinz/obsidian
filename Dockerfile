@@ -24,7 +24,7 @@ FROM ghcr.io/linuxserver/baseimage-selkies:${BASE_TAG}
 # Obsidian and the plugins move only with an image update: the in-app updater
 # is switched off and init-obsidian replaces a plugin only with a newer one.
 # renovate: datasource=github-releases depName=obsidianmd/obsidian-releases
-ARG OBSIDIAN_VERSION=1.15.1
+ARG OBSIDIAN_VERSION=1.16.2
 # renovate: datasource=github-releases depName=vrtmrz/obsidian-livesync
 ARG LIVESYNC_VERSION=1.0.57
 # renovate: datasource=github-releases depName=coddingtonbear/obsidian-local-rest-api
